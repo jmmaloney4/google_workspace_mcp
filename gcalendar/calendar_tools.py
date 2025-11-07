@@ -579,6 +579,7 @@ async def create_event(
     reminders: Optional[Union[str, List[Dict[str, Any]]]] = None,
     use_default_reminders: bool = True,
     transparency: Optional[str] = None,
+    recurrence: Optional[List[str]] = None,
 ) -> str:
     """
     Creates a new event.
@@ -598,6 +599,27 @@ async def create_event(
         reminders (Optional[Union[str, List[Dict[str, Any]]]]): JSON string or list of reminder objects. Each should have 'method' ("popup" or "email") and 'minutes' (0-40320). Max 5 reminders. Example: '[{"method": "popup", "minutes": 15}]' or [{"method": "popup", "minutes": 15}]
         use_default_reminders (bool): Whether to use calendar's default reminders. If False, uses custom reminders. Defaults to True.
         transparency (Optional[str]): Event transparency for busy/free status. "opaque" shows as Busy (default), "transparent" shows as Available/Free. Defaults to None (uses Google Calendar default).
+        recurrence (Optional[List[str]]): Recurrence rules for repeating events following RFC 5545 iCalendar format.
+            Accepts RRULE, RDATE, and EXDATE strings. For recurring events, a single timezone must be specified.
+
+            Examples:
+            - Daily for 10 occurrences: ["RRULE:FREQ=DAILY;COUNT=10"]
+            - Weekly on Monday and Wednesday: ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"]
+            - Monthly on the 1st: ["RRULE:FREQ=MONTHLY;BYMONTHDAY=1"]
+            - Every weekday until date: ["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;UNTIL=20251231T235959Z"]
+            - With exclusions: ["RRULE:FREQ=DAILY;COUNT=10", "EXDATE:20250115T100000Z"]
+
+            Common RRULE components:
+            - FREQ: Required. Values: DAILY, WEEKLY, MONTHLY, YEARLY
+            - COUNT: Number of occurrences (mutually exclusive with UNTIL)
+            - UNTIL: End date in RFC3339 format (mutually exclusive with COUNT)
+            - INTERVAL: Interval between occurrences (e.g., INTERVAL=2 for every other)
+            - BYDAY: Days of week (SU, MO, TU, WE, TH, FR, SA)
+            - BYMONTHDAY: Day of month (1-31)
+            - BYMONTH: Month number (1-12)
+            - BYHOUR, BYMINUTE: Time components
+
+            Note: Do NOT include DTSTART or DTEND in recurrence rules - use start_time and end_time parameters instead.
 
     Returns:
         str: Confirmation message of the successful event creation with event link.
@@ -653,6 +675,27 @@ async def create_event(
 
     # Handle transparency validation
     _apply_transparency_if_valid(event_body, transparency, "create_event")
+
+    # Handle recurrence rules
+    if recurrence is not None:
+        validated_recurrence = _parse_recurrence_rules(recurrence, "create_event")
+        if validated_recurrence:
+            event_body["recurrence"] = validated_recurrence
+            logger.info(
+                f"[create_event] Added {len(validated_recurrence)} recurrence rule(s)"
+            )
+
+            # Validate timezone is specified for recurring events
+            if not timezone:
+                logger.warning(
+                    "[create_event] Recurring events should specify a timezone. "
+                    "Google Calendar may use default timezone."
+                )
+        else:
+            logger.warning(
+                "[create_event] Recurrence rules provided but validation failed. "
+                "Creating single event instead."
+            )
 
     if add_google_meet:
         request_id = str(uuid.uuid4())
