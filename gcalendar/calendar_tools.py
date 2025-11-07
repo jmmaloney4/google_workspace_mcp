@@ -803,6 +803,7 @@ async def modify_event(
     reminders: Optional[Union[str, List[Dict[str, Any]]]] = None,
     use_default_reminders: Optional[bool] = None,
     transparency: Optional[str] = None,
+    recurrence: Optional[List[str]] = None,
 ) -> str:
     """
     Modifies an existing event.
@@ -822,6 +823,9 @@ async def modify_event(
         reminders (Optional[Union[str, List[Dict[str, Any]]]]): JSON string or list of reminder objects to replace existing reminders. Each should have 'method' ("popup" or "email") and 'minutes' (0-40320). Max 5 reminders. Example: '[{"method": "popup", "minutes": 15}]' or [{"method": "popup", "minutes": 15}]
         use_default_reminders (Optional[bool]): Whether to use calendar's default reminders. If specified, overrides current reminder settings.
         transparency (Optional[str]): Event transparency for busy/free status. "opaque" shows as Busy, "transparent" shows as Available/Free. If None, preserves existing transparency setting.
+        recurrence (Optional[List[str]]): Recurrence rules for repeating events following RFC 5545 iCalendar format.
+            Replaces existing recurrence rules or adds recurrence to a single event. Accepts RRULE, RDATE, and EXDATE strings.
+            See create_event() docstring for detailed examples and RRULE component reference.
 
     Returns:
         str: Confirmation message of the successful event modification with event link.
@@ -886,6 +890,20 @@ async def modify_event(
 
     # Handle transparency validation
     _apply_transparency_if_valid(event_body, transparency, "modify_event")
+
+    # Handle recurrence rules
+    if recurrence is not None:
+        validated_recurrence = _parse_recurrence_rules(recurrence, "modify_event")
+        if validated_recurrence:
+            event_body["recurrence"] = validated_recurrence
+            logger.info(
+                f"[modify_event] Updated with {len(validated_recurrence)} recurrence rule(s)"
+            )
+        else:
+            logger.warning(
+                "[modify_event] Recurrence rules provided but validation failed. "
+                "Recurrence will not be modified."
+            )
 
     if (
         timezone is not None
