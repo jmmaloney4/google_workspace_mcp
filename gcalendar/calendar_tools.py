@@ -252,6 +252,95 @@ def _correct_time_format_for_api(
     return time_str
 
 
+def _parse_recurrence_rules(
+    recurrence_input: Optional[Union[str, List[str]]],
+    function_name: str
+) -> List[str]:
+    """
+    Parse and validate recurrence rules (RRULE format following RFC 5545).
+
+    Args:
+        recurrence_input: Single RRULE string or list of RRULE/EXDATE/RDATE strings
+        function_name: Name of calling function for logging context
+
+    Returns:
+        List of validated recurrence rule strings
+
+    Example:
+        >>> _parse_recurrence_rules("RRULE:FREQ=DAILY;COUNT=10", "create_event")
+        ["RRULE:FREQ=DAILY;COUNT=10"]
+
+        >>> _parse_recurrence_rules([
+        ...     "RRULE:FREQ=WEEKLY;BYDAY=MO,WE",
+        ...     "EXDATE:20250115T100000Z"
+        ... ], "create_event")
+        ["RRULE:FREQ=WEEKLY;BYDAY=MO,WE", "EXDATE:20250115T100000Z"]
+    """
+    if not recurrence_input:
+        return []
+
+    # Handle both string and list inputs
+    if isinstance(recurrence_input, str):
+        rules = [recurrence_input]
+    elif isinstance(recurrence_input, list):
+        rules = recurrence_input
+    else:
+        logger.warning(
+            f"[{function_name}] Recurrence must be a string or list, "
+            f"got {type(recurrence_input).__name__}"
+        )
+        return []
+
+    validated_rules = []
+    for rule in rules:
+        if not isinstance(rule, str):
+            logger.warning(
+                f"[{function_name}] Invalid recurrence rule (not a string): {rule}"
+            )
+            continue
+
+        # Normalize whitespace
+        rule = rule.strip()
+        if not rule:
+            continue
+
+        # Basic validation - must start with RRULE:, RDATE:, or EXDATE:
+        valid_prefixes = ['RRULE:', 'RDATE:', 'EXDATE:']
+        if not any(rule.startswith(prefix) for prefix in valid_prefixes):
+            logger.warning(
+                f"[{function_name}] Invalid recurrence rule format "
+                f"(must start with RRULE:, RDATE:, or EXDATE:): {rule}"
+            )
+            continue
+
+        # If it's an RRULE, verify FREQ is present (required per RFC 5545)
+        if rule.startswith('RRULE:'):
+            if 'FREQ=' not in rule:
+                logger.warning(
+                    f"[{function_name}] RRULE missing required FREQ parameter: {rule}"
+                )
+                continue
+
+            # Check for mutually exclusive COUNT and UNTIL
+            if 'COUNT=' in rule and 'UNTIL=' in rule:
+                logger.warning(
+                    f"[{function_name}] RRULE cannot contain both COUNT and UNTIL: {rule}"
+                )
+                continue
+
+            # Check for invalid DTSTART/DTEND (these belong in start/end fields)
+            if 'DTSTART' in rule or 'DTEND' in rule:
+                logger.warning(
+                    f"[{function_name}] RRULE cannot contain DTSTART or DTEND "
+                    f"(use start_time and end_time parameters instead): {rule}"
+                )
+                continue
+
+        validated_rules.append(rule)
+
+    return validated_rules
+
+
 @server.tool()
 @handle_http_errors("list_calendars", is_read_only=True, service_type="calendar")
 @require_google_service("calendar", "calendar_read")
